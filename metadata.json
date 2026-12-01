@@ -1,0 +1,6 @@
+{
+  "name": "Video English",
+  "description": "Learn English from YouTube videos with clickable Turkish subtitles and vocabulary practice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

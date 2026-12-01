@@ -1,0 +1,569 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3 &&
+        request.auth.token.email.size() <= 200;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isRootAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'owner@example.com';
+    }
+
+    function isAdmin() {
+      return isRootAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function callerEmailKeyRaw() {
+      return request.auth.token.email
+        .lower()
+        .replace('_', '_u_')
+        .replace('@', '_at_')
+        .replace('\\.', '_dot_')
+        .replace('\\+', '_plus_')
+        .replace('[^a-zA-Z0-9_\\-]', '_');
+    }
+
+    function callerEmailKey() {
+      return callerEmailKeyRaw().size() > 128
+        ? callerEmailKeyRaw()[0:128]
+        : callerEmailKeyRaw();
+    }
+
+    function hasAppAccess() {
+      return isAdmin() || (
+        isVerifiedUser() && (
+          exists(/databases/$(database)/documents/allowedEmails/$(callerEmailKey())) ||
+          exists(/databases/$(database)/documents/invitePasses/$(request.auth.uid))
+        )
+      );
+    }
+
+    function hasValidParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVocabCard(data, userId, cardId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'englishWord', 'englishDisplayWord', 'baseForm', 'root',
+          'transliteration', 'partOfSpeech', 'englishMeaning', 'clickedTurkishWord',
+          'grammarNote', 'turkishSentence', 'englishSentence', 'videoId', 'videoTitle',
+          'timestampSec', 'masteryLevel', 'reviewCount', 'correctCount', 'nextReviewAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'englishWord', 'englishDisplayWord', 'baseForm', 'root',
+          'transliteration', 'partOfSpeech', 'englishMeaning', 'clickedTurkishWord',
+          'grammarNote', 'turkishSentence', 'englishSentence', 'videoId', 'videoTitle',
+          'timestampSec', 'masteryLevel', 'reviewCount', 'correctCount', 'nextReviewAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == cardId && isValidId(data.id) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.englishWord is string && data.englishWord.size() >= 1 && data.englishWord.size() <= 120 &&
+        data.englishDisplayWord is string && data.englishDisplayWord.size() >= 1 && data.englishDisplayWord.size() <= 160 &&
+        data.baseForm is string && data.baseForm.size() <= 120 &&
+        data.root is string && data.root.size() <= 40 &&
+        data.transliteration is string && data.transliteration.size() <= 160 &&
+        data.partOfSpeech is string && data.partOfSpeech.size() <= 40 &&
+        data.englishMeaning is string && data.englishMeaning.size() >= 1 && data.englishMeaning.size() <= 200 &&
+        data.clickedTurkishWord is string && data.clickedTurkishWord.size() >= 1 && data.clickedTurkishWord.size() <= 80 &&
+        data.grammarNote is string && data.grammarNote.size() <= 300 &&
+        data.turkishSentence is string && data.turkishSentence.size() >= 1 && data.turkishSentence.size() <= 1000 &&
+        data.englishSentence is string && data.englishSentence.size() >= 1 && data.englishSentence.size() <= 1000 &&
+        data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 32 && data.videoId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.videoTitle is string && data.videoTitle.size() <= 240 &&
+        data.timestampSec is number && data.timestampSec >= 0 && data.timestampSec <= 86400 &&
+        data.masteryLevel is string && data.masteryLevel in ['new', 'learning', 'mastered'] &&
+        data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 100000 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 100000 &&
+        data.nextReviewAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVideoHistory(data, userId, videoId) {
+      return data.keys().hasAll([
+          'videoId', 'ownerId', 'title', 'author', 'thumbnailUrl',
+          'lastTimestampSec', 'savedWordCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'videoId', 'ownerId', 'title', 'author', 'thumbnailUrl',
+          'lastTimestampSec', 'savedWordCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.videoId is string && data.videoId == videoId && data.videoId.size() >= 1 && data.videoId.size() <= 32 && data.videoId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        data.author is string && data.author.size() <= 120 &&
+        data.thumbnailUrl is string && data.thumbnailUrl.size() <= 400 &&
+        data.lastTimestampSec is number && data.lastTimestampSec >= 0 && data.lastTimestampSec <= 86400 &&
+        data.savedWordCount is int && data.savedWordCount >= 0 && data.savedWordCount <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyAiUsage(data, userId, dateKey) {
+      return data.keys().hasAll(['dateKey', 'ownerId', 'subtitleCalls', 'wordCalls', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['dateKey', 'ownerId', 'subtitleCalls', 'wordCalls', 'createdAt', 'updatedAt']) &&
+        data.dateKey is string && data.dateKey == dateKey && data.dateKey.size() >= 1 && data.dateKey.size() <= 32 && data.dateKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.subtitleCalls is int && data.subtitleCalls >= 0 && data.subtitleCalls <= 100 &&
+        data.wordCalls is int && data.wordCalls >= 0 && data.wordCalls <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMonthlyAiUsage(data, userId, monthKey) {
+      return data.keys().hasAll(['monthKey', 'ownerId', 'subtitleCalls', 'wordCalls', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['monthKey', 'ownerId', 'subtitleCalls', 'wordCalls', 'createdAt', 'updatedAt']) &&
+        data.monthKey is string && data.monthKey == monthKey && data.monthKey.size() >= 1 && data.monthKey.size() <= 16 && data.monthKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.subtitleCalls is int && data.subtitleCalls >= 0 && data.subtitleCalls <= 500 &&
+        data.wordCalls is int && data.wordCalls >= 0 && data.wordCalls <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklyAiUsage(data, userId, weekKey) {
+      return data.keys().hasAll(['weekKey', 'ownerId', 'subtitleCalls', 'wordCalls', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['weekKey', 'ownerId', 'subtitleCalls', 'wordCalls', 'createdAt', 'updatedAt']) &&
+        data.weekKey is string && data.weekKey == weekKey && data.weekKey.size() >= 1 && data.weekKey.size() <= 16 && data.weekKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.subtitleCalls is int && data.subtitleCalls >= 0 && data.subtitleCalls <= 100 &&
+        data.wordCalls is int && data.wordCalls >= 0 && data.wordCalls <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVideoSubtitleCache(data, videoId) {
+      return data.keys().hasAll([
+          'videoId', 'cachedByUid', 'title', 'author', 'thumbnailUrl', 'source', 'cues', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'videoId', 'cachedByUid', 'title', 'author', 'thumbnailUrl', 'source', 'cues', 'createdAt', 'updatedAt'
+        ]) &&
+        data.videoId is string && data.videoId == videoId && data.videoId.size() >= 1 && data.videoId.size() <= 32 && data.videoId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.cachedByUid is string && data.cachedByUid == request.auth.uid && isValidId(data.cachedByUid) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        data.author is string && data.author.size() <= 120 &&
+        data.thumbnailUrl is string && data.thumbnailUrl.size() <= 400 &&
+        data.source is string && data.source in ['youtube_captions', 'gemini_video', 'custom_transcript', 'local_srt'] &&
+        data.cues is list && data.cues.size() >= 1 && data.cues.size() <= 250 &&
+        data.cues[0] is map &&
+        data.cues[0].keys().hasAll(['id', 'startSec', 'endSec', 'turkish', 'english']) &&
+        data.cues[0].keys().hasOnly(['id', 'startSec', 'endSec', 'turkish', 'english']) &&
+        data.cues[0].id is string && data.cues[0].id.size() >= 1 && data.cues[0].id.size() <= 32 &&
+        data.cues[0].startSec is number && data.cues[0].startSec >= 0 && data.cues[0].startSec <= 86400 &&
+        data.cues[0].endSec is number && data.cues[0].endSec >= 0 && data.cues[0].endSec <= 86400 &&
+        data.cues[0].turkish is string && data.cues[0].turkish.size() >= 1 && data.cues[0].turkish.size() <= 1000 &&
+        data.cues[0].english is string && data.cues[0].english.size() >= 1 && data.cues[0].english.size() <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWordAlignmentCache(data, cacheKey) {
+      return data.keys().hasAll([
+          'cacheKey', 'cachedByUid', 'clickedTurkishWord', 'englishWord', 'englishWordIndex',
+          'englishDisplayWord', 'baseForm', 'root', 'transliteration', 'partOfSpeech',
+          'englishMeaning', 'grammarNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'cacheKey', 'cachedByUid', 'clickedTurkishWord', 'englishWord', 'englishWordIndex',
+          'englishDisplayWord', 'baseForm', 'root', 'transliteration', 'partOfSpeech',
+          'englishMeaning', 'grammarNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.cacheKey is string && data.cacheKey == cacheKey && isValidId(data.cacheKey) &&
+        data.cachedByUid is string && data.cachedByUid == request.auth.uid && isValidId(data.cachedByUid) &&
+        data.clickedTurkishWord is string && data.clickedTurkishWord.size() >= 1 && data.clickedTurkishWord.size() <= 80 &&
+        data.englishWord is string && data.englishWord.size() >= 1 && data.englishWord.size() <= 120 &&
+        data.englishWordIndex is int && data.englishWordIndex >= -1 && data.englishWordIndex <= 500 &&
+        data.englishDisplayWord is string && data.englishDisplayWord.size() >= 1 && data.englishDisplayWord.size() <= 160 &&
+        data.baseForm is string && data.baseForm.size() <= 120 &&
+        data.root is string && data.root.size() <= 40 &&
+        data.transliteration is string && data.transliteration.size() <= 160 &&
+        data.partOfSpeech is string && data.partOfSpeech.size() <= 40 &&
+        data.englishMeaning is string && data.englishMeaning.size() >= 1 && data.englishMeaning.size() <= 200 &&
+        data.grammarNote is string && data.grammarNote.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCuratedVideo(data, videoId) {
+      return data.keys().hasAll([
+          'videoId', 'title', 'turkishTitle', 'channel', 'topic',
+          'durationLabel', 'thumbnailUrl', 'isPublished', 'addedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'videoId', 'title', 'turkishTitle', 'channel', 'topic', 'level',
+          'durationLabel', 'thumbnailUrl', 'isPublished', 'addedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.videoId is string && data.videoId == videoId && data.videoId.size() >= 1 && data.videoId.size() <= 32 && data.videoId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        data.turkishTitle is string && data.turkishTitle.size() <= 240 &&
+        data.channel is string && data.channel.size() <= 120 &&
+        data.topic is string && data.topic.size() <= 80 &&
+        (!('level' in data) || (data.level is string && data.level in ['Beginner', 'Intermediate'])) &&
+        data.durationLabel is string && data.durationLabel.size() <= 32 &&
+        data.thumbnailUrl is string && data.thumbnailUrl.size() <= 400 &&
+        data.isPublished is bool &&
+        data.addedByUid is string && data.addedByUid == request.auth.uid && isValidId(data.addedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAllowedEmail(data, emailKey) {
+      return data.keys().hasAll(['emailKey', 'email', 'addedByUid', 'note', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['emailKey', 'email', 'addedByUid', 'note', 'tier', 'createdAt', 'updatedAt']) &&
+        data.emailKey is string && data.emailKey == emailKey && isValidId(data.emailKey) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.email == data.email.lower() &&
+        data.addedByUid is string && data.addedByUid == request.auth.uid && isValidId(data.addedByUid) &&
+        data.note is string && data.note.size() <= 120 &&
+        (!('tier' in data) || (data.tier is string && data.tier in ['free', 'premium'])) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInviteConfig(data, configId) {
+      return configId == 'invite' &&
+        data.keys().hasAll(['id', 'enabled', 'code', 'maxRedemptions', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'code', 'maxRedemptions', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == 'invite' &&
+        data.enabled is bool &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 64 && data.code.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.maxRedemptions is int && data.maxRedemptions >= 1 && data.maxRedemptions <= 1000 &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvitePass(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'inviteCode', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'inviteCode', 'tier', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 64 && data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('tier' in data) || (data.tier is string && data.tier in ['free', 'premium'])) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    match /allowedEmails/{emailKey} {
+      allow get: if isVerifiedUser() && isValidId(emailKey) && (isAdmin() || emailKey == callerEmailKey());
+      allow list: if isRootAdmin() && resource.data.addedByUid is string;
+      allow create: if isAdmin() &&
+        isValidId(emailKey) &&
+        isValidAllowedEmail(incoming(), emailKey) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(emailKey) &&
+        isValidAllowedEmail(incoming(), emailKey) &&
+        incoming().emailKey == existing().emailKey &&
+        incoming().email == existing().email &&
+        incoming().addedByUid == existing().addedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['note', 'tier', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(emailKey);
+    }
+
+    match /accessConfig/{configId} {
+      allow get: if isAdmin() && isValidId(configId);
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(configId) &&
+        isValidInviteConfig(incoming(), configId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(configId) &&
+        isValidInviteConfig(incoming(), configId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'code', 'maxRedemptions', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /invitePasses/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isRootAdmin() && resource.data.uid is string;
+      allow create: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidInvitePass(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        (!('tier' in incoming()) || incoming().tier == 'free') &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/accessConfig/invite) &&
+        get(/databases/$(database)/documents/accessConfig/invite).data.enabled == true &&
+        incoming().inviteCode == get(/databases/$(database)/documents/accessConfig/invite).data.code;
+      allow update: if isAdmin() &&
+        isValidId(userId) &&
+        isValidInvitePass(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().inviteCode == existing().inviteCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['tier', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasAppAccess();
+      allow update: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']) &&
+        hasAppAccess();
+      allow delete: if false;
+
+      match /vocabCards/{cardId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(cardId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(cardId) &&
+          isValidVocabCard(incoming(), userId, cardId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(cardId) &&
+          isValidVocabCard(incoming(), userId, cardId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['masteryLevel', 'reviewCount', 'correctCount', 'nextReviewAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['englishMeaning', 'grammarNote', 'englishDisplayWord', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(cardId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      match /videoHistory/{videoId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(videoId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(videoId) &&
+          isValidVideoHistory(incoming(), userId, videoId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(videoId) &&
+          isValidVideoHistory(incoming(), userId, videoId) &&
+          incoming().videoId == existing().videoId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'thumbnailUrl', 'lastTimestampSec', 'savedWordCount', 'updatedAt']);
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(videoId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      match /aiUsage/{dateKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(dateKey);
+        allow list: if false;
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(dateKey) &&
+          isValidDailyAiUsage(incoming(), userId, dateKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(dateKey) &&
+          isValidDailyAiUsage(incoming(), userId, dateKey) &&
+          incoming().dateKey == existing().dateKey &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subtitleCalls', 'wordCalls', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /monthlyAiUsage/{monthKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(monthKey);
+        allow list: if false;
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(monthKey) &&
+          isValidMonthlyAiUsage(incoming(), userId, monthKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(monthKey) &&
+          isValidMonthlyAiUsage(incoming(), userId, monthKey) &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subtitleCalls', 'wordCalls', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /weeklyAiUsage/{weekKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(weekKey);
+        allow list: if false;
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(weekKey) &&
+          isValidWeeklyAiUsage(incoming(), userId, weekKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(weekKey) &&
+          isValidWeeklyAiUsage(incoming(), userId, weekKey) &&
+          incoming().weekKey == existing().weekKey &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subtitleCalls', 'wordCalls', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    match /videoSubtitleCache/{videoId} {
+      allow get: if isValidId(videoId) && hasAppAccess();
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(videoId) &&
+        isValidVideoSubtitleCache(incoming(), videoId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasAppAccess();
+      allow update: if isVerifiedUser() &&
+        isValidId(videoId) &&
+        existing().cachedByUid == request.auth.uid &&
+        isValidVideoSubtitleCache(incoming(), videoId) &&
+        incoming().videoId == existing().videoId &&
+        incoming().cachedByUid == existing().cachedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'thumbnailUrl', 'source', 'cues', 'updatedAt']) &&
+        hasAppAccess();
+      allow delete: if false;
+    }
+
+    match /wordAlignmentCache/{cacheKey} {
+      allow get: if isValidId(cacheKey) && hasAppAccess();
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(cacheKey) &&
+        isValidWordAlignmentCache(incoming(), cacheKey) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasAppAccess();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /curatedVideos/{videoId} {
+      allow get: if isValidId(videoId) && (isAdmin() || (existing().isPublished == true && hasAppAccess()));
+      allow list: if isVerifiedUser() && resource.data.isPublished == true;
+      allow create: if isAdmin() &&
+        isValidId(videoId) &&
+        isValidCuratedVideo(incoming(), videoId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(videoId) &&
+        isValidCuratedVideo(incoming(), videoId) &&
+        incoming().videoId == existing().videoId &&
+        incoming().addedByUid == existing().addedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'turkishTitle', 'channel', 'topic', 'level', 'durationLabel', 'thumbnailUrl', 'isPublished', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+  }
+}

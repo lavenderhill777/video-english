@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --color-teal-50: #fdf8ea;
+  --color-teal-100: #fcf0cc;
+  --color-teal-200: #f3da8b;
+  --color-teal-300: #e6be4c;
+  --color-teal-400: #d49f1f;
+  --color-teal-500: #c4880c;
+  --color-teal-600: #b57c08;
+  --color-teal-700: #966200;
+  --color-teal-800: #784c00;
+  --color-teal-900: #593700;
+  --color-teal-950: #3d2400;
+}
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.font-sans {
+  font-family: var(--font-sans);
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
